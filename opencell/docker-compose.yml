@@ -1,0 +1,64 @@
+services:
+
+  postgres:
+    image: postgres:alpine
+    container_name: postgres-wildfly
+    environment:
+      POSTGRES_USER: opencell_db_user
+      POSTGRES_PASSWORD: opencell_db_password
+      POSTGRES_DB: opencell_db
+      POSTGRES_PORT: 5432
+      POSTGRES_HOST_AUTH_METHOD: trust
+    volumes:
+       - ./input-files/init-user-db.sh:/docker-entrypoint-initdb.d/init-user-db.sh
+       - ./input-files/import-postgres.sql:/docker-entrypoint-initdb.d/import-postgres.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d opencell_db"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  opencell:
+    image: ${OC_IMAGE}:${OC_IMAGE_VERSION}
+    container_name: opencell
+    depends_on:
+      - postgres
+      - keycloak
+    environment:
+      KEYCLOAK_URL: http://keycloak:9090/auth
+      DB_MIGRATION_MANUAL: "false"
+      JAVA_OPTS: "-Xms512m -Xmx2g -XX:MetaspaceSize=256m -XX:MaxMetaspaceSize=512m"
+    ports:
+      - "8083:8080"
+    volumes:
+      - ./input-files/opencell.war:/opt/jboss/wildfly/standalone/deployments/opencell.war
+    
+    deploy:
+      resources:
+        limits:
+          memory: 8g
+
+
+  keycloak:
+    image: ${KC_IMAGE}:${KC_IMAGE_VERSION}
+    container_name: keycloak
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: keycloak
+      KEYCLOAK_ADMIN: admin
+      KEYCLOAK_ADMIN_PASSWORD: 0pence!!
+      KC_HOSTNAME_URL: http://${OPENCELL_HOST:-localhost}:9090/auth
+      KC_HOSTNAME_PORT: 9090
+      KC_HTTP_PORT: 9090
+      KC_PROXY: none
+      KC_HTTP_ENABLED: "true"
+      KC_HTTP_RELATIVE_PATH: /auth
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./input-files/opencell-realm-and-users.json:/opt/keycloak/data/import/realm.json
